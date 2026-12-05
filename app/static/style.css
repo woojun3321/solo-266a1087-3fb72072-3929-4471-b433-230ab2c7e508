@@ -31,5 +31,15 @@ code { background: #f0f3f7; padding: 1px 5px; border-radius: 4px; font-size: 12.
 code.old { color: #9a6a00; }
 code.new { color: #1d6b3c; }
 .tag.warn { color: #9a6a00; font-size: 12px; }
+.tag.ok { color: #1d6b3c; font-size: 12px; font-weight: 600; }
+.tag.bad { color: #a22; font-size: 12px; font-weight: 600; }
+.vol-badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; border: 1px solid transparent; white-space: nowrap; }
+.vol-badge.present { background: #e7f6ec; color: #1d6b3c; border-color: #b7e2c4; }
+.vol-badge.absent { background: #eef1f5; color: #5b6575; border-color: #d6dce5; }
+.vol-badge.unknown { background: #fdeaea; color: #a22; border-color: #f3b9b9; }
+.vol-badge.pending { background: #fff6e2; color: #9a6a00; border-color: #f0d79a; }
+.metrics strong { color: #1d2430; }
+.watch-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 8px; }
+label.auto-refresh { font-size: 13px; color: #5b6575; gap: 6px; }
 .events { margin: 0 0 14px; padding-left: 18px; font-size: 13px; color: #3a434f; }
 .events .at { color: #8a93a1; font-size: 12px; margin-right: 8px; }

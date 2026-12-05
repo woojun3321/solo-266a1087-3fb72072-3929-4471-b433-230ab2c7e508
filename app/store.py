@@ -4,6 +4,8 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
+from .volumes import PRESENT as VOL_PRESENT, VolumeWatcher
+
 OLD_FINALIZER = "backup-old-controller"
 NEW_FINALIZER = "backup-new-controller"
 
@@ -41,6 +43,17 @@ class Store:
         self.state_path = os.path.join(data_dir, STATE_FILE)
         self.lock = threading.RLock()
         self.data = self._load()
+        # Directory-level cached/async volume verification.  The background
+        # thread is started by the API factory (``create_api``); direct users
+        # (tests, scripts) can call ``watcher.run_round()`` deterministically.
+        self.watcher = VolumeWatcher(
+            self.volume_dir, known_ids_provider=self._watcher_known_ids
+        )
+
+    def _watcher_known_ids(self):
+        """Current task ids, safe to call from the watcher thread."""
+        with self.lock:
+            return list(self.data["tasks"].keys())
 
     # ---------------------------------------------------------------- persistence
     def _load(self):
@@ -112,6 +125,10 @@ class Store:
                 "last_error": None,
             }
             self._create_volume(task_id)
+            # The create-time write is an authoritative confirmation: the
+            # page must show the volume immediately even before the next
+            # directory scan finishes, and a late scan must not revert it.
+            self.watcher.note_local_present(task_id)
             self.data["tasks"][task_id] = task
             self._event("create", f"created with {finalizer}", task_id)
             self._save()
@@ -169,6 +186,9 @@ class Store:
         task["last_error"] = None
         # Only now is the task removed.
         del self.data["tasks"][task_id]
+        # The list row is gone immediately; drop the cached volume verdict so
+        # a late check round cannot resurrect or contradict the removal.
+        self.watcher.forget(task_id)
         self.data["fail_volume"] = [t for t in self.data["fail_volume"] if t != task_id]
         self._event(
             "task-removed",
@@ -278,6 +298,9 @@ class Store:
             self.data["fail_volume"] = []
             self.data["events"] = []
             self._save()
+            # Drop cached volume verdicts and any injected read fault so the
+            # next page render starts from a clean, re-confirmed inventory.
+            self.watcher.reset_cache()
             self._event("reset", "demo reset to old controller")
             self._save()
 
@@ -294,18 +317,31 @@ class Store:
     # ---------------------------------------------------------------- views
     def snapshot(self):
         with self.lock:
+            # Nudge the background watcher for an immediate cheap directory
+            # poll.  This only sets an event; the response is built from the
+            # latest cached verdict and never waits for a check round.
+            self.watcher.kick()
             tasks = []
             for t in sorted(self.data["tasks"].values(), key=lambda x: x["created_at"]):
                 t = dict(t)
-                t["volume_exists"] = self.volume_exists(t["id"])
+                volume = self.watcher.view(t["id"])
+                t["volume"] = volume
+                # Back-compat boolean: True only when the latest definitive
+                # verdict says the volume is present.  Use the new
+                # ``volume.status`` for pending/unknown distinctions.
+                t["volume_exists"] = volume["status"] == VOL_PRESENT
+                t["volume_status"] = volume["status"]
+                t["volume_checked_at"] = volume.get("confirmed_at")
                 t["delete_sim_fails"] = t["id"] in self.data["fail_volume"]
                 tasks.append(t)
+            volume_check = self.watcher.status()
             return {
                 "tasks": tasks,
                 "old_controller_tasks": [
                     t for t in tasks if t["delete_owner"] == OLD_FINALIZER
                 ],
                 "handover": self.handover_state(),
+                "volume_check": volume_check,
                 "events": list(reversed(self.data["events"]))[:30],
                 "finalizers": {"old": OLD_FINALIZER, "new": NEW_FINALIZER},
             }

@@ -12,9 +12,14 @@ from .store import HandoverError, Store
 
 def create_api(data_dir=None):
     app = Flask(__name__)
-    app.config["STORE"] = Store(data_dir or os.environ.get("DATA_DIR", "/data"))
+    store = Store(data_dir or os.environ.get("DATA_DIR", "/data"))
+    app.config["STORE"] = store
     if os.environ.get("SEED_DEMO", "1") == "1":
-        app.config["STORE"].seed_demo()
+        store.seed_demo()
+    # Background volume-directory watcher (cached scans).  Set
+    # VOLUME_WATCHER=0 to keep checks fully manual/deterministic in tests.
+    if os.environ.get("VOLUME_WATCHER", "1") != "0":
+        store.watcher.start()
 
     def store():
         return app.config["STORE"]
@@ -29,6 +34,29 @@ def create_api(data_dir=None):
     @app.get("/api/state")
     def state():
         return jsonify(store().snapshot())
+
+    @app.get("/api/volume-check")
+    def volume_check():
+        return jsonify(store().watcher.status())
+
+    @app.post("/api/volumes/rescan")
+    def volumes_rescan():
+        # Async: just wake the watcher; the request never waits for a round.
+        store().watcher.request_round("api-rescan")
+        return jsonify({"queued": True, "volume_check": store().watcher.status()}), 202
+
+    @app.post("/api/volumes/directory-fault")
+    def volume_directory_fault():
+        body = request.get_json(silent=True) or {}
+        if "mode" in body:
+            mode = body.get("mode")
+        else:
+            mode = "error" if body.get("fail") else "none"
+        try:
+            store().watcher.set_fault_mode(mode)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(store().watcher.status())
 
     @app.post("/api/tasks")
     def create_task():

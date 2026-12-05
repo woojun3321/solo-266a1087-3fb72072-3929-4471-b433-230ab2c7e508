@@ -52,6 +52,58 @@
     {% endif %}
   </section>
 
+  {% set vc = snap.volume_check %}
+  <section class="panel" id="volume-watch-panel">
+    <h2>临时卷目录监视（读盘缓存）</h2>
+    <dl class="badges">
+      <dt>卷目录</dt><dd><code>{{ vc.path }}</code></dd>
+      <dt>目录读取</dt>
+      <dd>
+        {% if vc.readable %}<span class="tag ok">可读</span>
+        {% else %}<span class="tag bad">读不全 / 不可读</span>
+          <div class="id">{{ vc.last_error or '读取失败' }}</div>{% endif %}
+        {% if vc.fault_mode != 'none' %}<span class="tag warn">故障模拟：{{ vc.fault_mode }}</span>{% endif %}
+      </dd>
+      <dt>检查轮次</dt>
+      <dd>第 {{ vc.round }} 轮
+        {% if vc.checking %}<span class="tag warn">检查中…（未查完的卷标为待确认）</span>{% endif %}
+        <div class="id">最近一轮完成：{{ vc.last_round_at or '—' }}；最近确认：{{ vc.last_confirmed_at or '—' }}</div>
+      </dd>
+      <dt>读盘计数</dt>
+      <dd class="metrics">
+        目录 stat <strong>{{ vc.metrics.dir_stats }}</strong> 次 ·
+        整目录扫描 <strong>{{ vc.metrics.dir_scans }}</strong> 次 ·
+        缓存命中 <strong>{{ vc.metrics.cache_hits }}</strong> 次 ·
+        逐卷探测 <strong>{{ vc.metrics.per_volume_probes }}</strong> 次 ·
+        迟到结果拦截 <strong>{{ vc.metrics.late_results_skipped }}</strong> 次
+      </dd>
+    </dl>
+    <div class="watch-actions">
+      <form method="post" action="{{ url_for('volume_rescan') }}" class="inline">
+        <button type="submit">立即重新确认（后台异步）</button>
+      </form>
+      {% if vc.fault_mode == 'none' %}
+      <form method="post" action="{{ url_for('volume_directory_fault') }}" class="inline">
+        <input type="hidden" name="mode" value="error">
+        <button type="submit" class="small danger">模拟目录读取失败</button>
+      </form>
+      <form method="post" action="{{ url_for('volume_directory_fault') }}" class="inline">
+        <input type="hidden" name="mode" value="partial">
+        <button type="submit" class="small">模拟目录读不全（部分）</button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('volume_directory_fault') }}" class="inline">
+        <input type="hidden" name="mode" value="none">
+        <button type="submit" class="small primary">恢复目录读取并重新确认</button>
+      </form>
+      {% endif %}
+      <label class="inline auto-refresh"><input type="checkbox" id="auto-refresh" checked> 每 5 秒自动刷新本页</label>
+    </div>
+    <p class="hint">目录身份（设备/inode/修改时间/变更时间）没变时，刷新只复用缓存结论，不逐卷探测、不重扫目录；
+      值班员在盘上挪走/放回卷文件、或替换整份目录后，监视线程会按当前目录重新确认，并更新每卷的最近确认时间。
+      目录读不全时无法核实的卷标为「未知」，任务列表与交接不受影响。</p>
+  </section>
+
   <section class="panel">
     <h2>创建任务</h2>
     <form method="post" action="{{ url_for('create_task') }}" class="inline">
@@ -84,7 +136,18 @@
             {% else %}未删除{% endif %}
             {% if t.attempts %}<div class="id">尝试 {{ t.attempts }} 次</div>{% endif %}
           </td>
-          <td>{{ '存在' if t.volume_exists else '已删除' }}</td>
+          <td>
+            {% set v = t.volume %}
+            <span class="vol-badge {{ v.status }}" title="{{ v.detail or '' }}">
+              {% if v.status == 'present' %}存在
+              {% elif v.status == 'absent' %}已移除
+              {% elif v.status == 'unknown' %}未知
+              {% else %}待确认{% endif %}
+            </span>
+            <div class="id" title="最近一次确认时间（UTC）：{{ v.confirmed_at or '尚无确认' }}">
+              确认 {{ v.confirmed_at[11:19] if v.confirmed_at else '—' }}
+            </div>
+          </td>
           <td>
             <form method="post" action="{{ url_for('volume_failure', task_id=t.id) }}" class="inline">
               <input type="hidden" name="fail" value="{{ 'off' if t.delete_sim_fails else 'on' }}">
@@ -120,7 +183,16 @@
           <td>{{ t.name }}<div class="id">{{ t.id[:10] }}</div></td>
           <td><code class="old">{{ t.delete_owner }}</code></td>
           <td>{% if t.phase == 'blocked' %}删卷失败，等待重试{% else %}删除中{% endif %}</td>
-          <td>{{ '存在' if t.volume_exists else '已删除' }}</td>
+          <td>
+            {% set v = t.volume %}
+            <span class="vol-badge {{ v.status }}" title="{{ v.detail or '' }}">
+              {% if v.status == 'present' %}存在
+              {% elif v.status == 'absent' %}已移除
+              {% elif v.status == 'unknown' %}未知
+              {% else %}待确认{% endif %}
+            </span>
+            <div class="id">确认 {{ v.confirmed_at[11:19] if v.confirmed_at else '—' }}</div>
+          </td>
           <td>
             <form method="post" action="{{ url_for('delete_task', task_id=t.id) }}" class="inline">
               <button class="small danger" type="submit">由旧控制器重试</button>
@@ -143,5 +215,26 @@
     </form>
   </section>
 </main>
+<script>
+// Lightweight live view for the volume watcher demo: reload the page on a
+// timer unless the operator is typing/clicking in a form control.  All disk
+// verification itself stays server-side and cached.
+(function () {
+  var box = document.getElementById('auto-refresh');
+  if (!box) return;
+  var timer = null;
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    if (!box.checked) return;
+    timer = setTimeout(function () {
+      var active = document.activeElement;
+      if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) { schedule(); return; }
+      window.location.reload();
+    }, 5000);
+  }
+  box.addEventListener('change', schedule);
+  schedule();
+})();
+</script>
 </body>
 </html>

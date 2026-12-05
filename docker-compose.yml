@@ -5,6 +5,9 @@ services:
     environment:
       DATA_DIR: /data
       SEED_DEMO: "1"
+      # Background volume-directory poll interval (seconds); the directory
+      # is stat()'d cheaply and scanned only when its identity changes.
+      VOLUME_CHECK_INTERVAL: "1"
     volumes:
       - demo-data:/data
     ports:

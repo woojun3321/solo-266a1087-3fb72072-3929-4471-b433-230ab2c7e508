@@ -104,6 +104,30 @@ def create_ui():
         )
         return redirect(url_for("index"))
 
+    @app.post("/volumes/rescan")
+    def volume_rescan():
+        act(
+            lambda: app.config["API"]("POST", "/api/volumes/rescan"),
+            lambda r: "已请求按当前卷目录重新确认（后台异步检查，无需等待）",
+        )
+        return redirect(url_for("index"))
+
+    @app.post("/volumes/directory-fault")
+    def volume_directory_fault():
+        mode = request.form.get("mode", "error")
+        messages = {
+            "error": "已模拟卷目录整体读取失败：无法核实的卷标为未知，任务与交接仍可操作",
+            "partial": "已模拟卷目录读取不完整：未核实的卷标为未知",
+            "none": "已恢复卷目录读取，并按当前目录重新确认",
+        }
+        act(
+            lambda: app.config["API"](
+                "POST", "/api/volumes/directory-fault", {"mode": mode}
+            ),
+            lambda s: messages.get(s.get("fault_mode"), "卷目录读取故障设置已更新"),
+        )
+        return redirect(url_for("index"))
+
     @app.post("/reset")
     def reset():
         act(
