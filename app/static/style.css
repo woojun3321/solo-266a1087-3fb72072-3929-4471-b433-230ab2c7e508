@@ -1,0 +1,35 @@
+:root { color-scheme: light; }
+body { margin: 0; font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; background: #f5f6f8; color: #1d2430; }
+main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+.sub, .hint { color: #5b6575; }
+.panel { background: #fff; border: 1px solid #e1e5ea; border-radius: 10px; padding: 18px 20px; margin: 18px 0; }
+.badges { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.badges dt { color: #5b6575; }
+.badges dd { margin: 0; }
+.banner { padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+.banner.done { background: #e7f6ec; border: 1px solid #b7e2c4; }
+.banner.wait { background: #fff6e2; border: 1px solid #f0d79a; }
+.flash { padding: 9px 13px; border-radius: 8px; margin-bottom: 8px; }
+.flash.ok { background: #e7f6ec; border: 1px solid #b7e2c4; }
+.flash.error { background: #fdeaea; border: 1px solid #f3b9b9; }
+button { font: inherit; padding: 6px 12px; border-radius: 7px; border: 1px solid #c7ced8; background: #fff; cursor: pointer; }
+button:hover { background: #f0f3f7; }
+button.primary { background: #2f6fed; border-color: #2f6fed; color: #fff; padding: 9px 16px; }
+button.primary:hover { background: #255ed1; }
+button.small { padding: 3px 9px; font-size: 13px; }
+button.danger { border-color: #d77; color: #a22; }
+form.inline { display: inline-flex; gap: 8px; align-items: center; }
+input[name="name"] { padding: 6px 10px; border: 1px solid #c7ced8; border-radius: 7px; min-width: 220px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #edf0f3; vertical-align: top; }
+th { color: #5b6575; font-weight: 600; }
+tr.old { background: #fffdf3; }
+.id { color: #8a93a1; font-size: 12px; }
+code { background: #f0f3f7; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+code.old { color: #9a6a00; }
+code.new { color: #1d6b3c; }
+.tag.warn { color: #9a6a00; font-size: 12px; }
+.events { margin: 0 0 14px; padding-left: 18px; font-size: 13px; color: #3a434f; }
+.events .at { color: #8a93a1; font-size: 12px; margin-right: 8px; }

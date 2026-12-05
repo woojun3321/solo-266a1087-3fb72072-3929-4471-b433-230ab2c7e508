@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>备份控制器终结器交接</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main>
+  <h1>备份控制器终结器交接</h1>
+  <p class="sub">临时卷由“开始删除时的终结器”负责回收；卷删掉后任务才移除。</p>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flashes">
+        {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  {% set h = snap.handover %}
+  <section class="panel">
+    <h2>交接</h2>
+    <dl class="badges">
+      <dt>状态</dt>
+      <dd>
+        {% if h.status == 'idle' %}未开始
+        {% elif h.status == 'open' %}进行中
+        {% else %}已完成（旧控制器可停止）{% endif %}
+      </dd>
+      <dt>旧控制器剩余任务</dt>
+      <dd><strong id="old-remaining">{{ h.old_remaining }}</strong></dd>
+      <dt>旧终结器</dt><dd><code>{{ snap.finalizers.old }}</code></dd>
+      <dt>新终结器</dt><dd><code>{{ snap.finalizers.new }}</code></dd>
+    </dl>
+
+    {% if h.can_stop_old %}
+      <div class="banner done">旧控制器剩下 0 个任务，可以停掉旧控制器了。</div>
+      <form method="post" action="{{ url_for('handover_complete') }}">
+        <button class="primary" type="submit">确认停止旧控制器 / 完成交接</button>
+      </form>
+    {% elif h.draining %}
+      <div class="banner wait">旧控制器还剩 {{ h.old_remaining }} 个任务未收尾，清零后才可停止。</div>
+    {% endif %}
+
+    {% if h.status == 'idle' %}
+      <form method="post" action="{{ url_for('handover_start') }}">
+        <button class="primary" type="submit">发起交接</button>
+      </form>
+      <p class="hint">交接开始后：新任务用新终结器；存量任务仅在尚未开始删除时换终结器。</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>创建任务</h2>
+    <form method="post" action="{{ url_for('create_task') }}" class="inline">
+      <input name="name" placeholder="任务名（可选）">
+      <button type="submit">创建任务</button>
+    </form>
+    <p class="hint">当前新任务自动使用：<code>{{ snap.finalizers.new if h.status != 'idle' else snap.finalizers.old }}</code></p>
+  </section>
+
+  <section class="panel">
+    <h2>任务（{{ snap.tasks|length }}）</h2>
+    {% if not snap.tasks %}<p class="hint">暂无任务。</p>{% endif %}
+    <table>
+      <thead>
+        <tr>
+          <th>任务</th><th>终结器</th><th>删除开始</th><th>回收负责人</th>
+          <th>状态</th><th>临时卷</th><th>删卷失败模拟</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for t in snap.tasks %}
+        <tr class="{{ 'old' if t.delete_owner == snap.finalizers.old else '' }}">
+          <td>{{ t.name }}<div class="id">{{ t.id[:10] }}</div></td>
+          <td><code class="{{ 'new' if t.finalizer == snap.finalizers.new else 'old' }}">{{ t.finalizer }}</code></td>
+          <td>{{ t.delete_started or '—' }}</td>
+          <td>{{ t.delete_owner or '—' }}</td>
+          <td>
+            {% if t.phase == 'deleting' %}删除中
+            {% elif t.phase == 'blocked' %}删卷失败（待重试）
+            {% else %}未删除{% endif %}
+            {% if t.attempts %}<div class="id">尝试 {{ t.attempts }} 次</div>{% endif %}
+          </td>
+          <td>{{ '存在' if t.volume_exists else '已删除' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('volume_failure', task_id=t.id) }}" class="inline">
+              <input type="hidden" name="fail" value="{{ 'off' if t.delete_sim_fails else 'on' }}">
+              <button type="submit" class="small">{{ '关闭' if t.delete_sim_fails else '开启' }}</button>
+            </form>
+            {% if t.delete_sim_fails %}<span class="tag warn">模拟中</span>{% endif %}
+          </td>
+          <td>
+            <form method="post" action="{{ url_for('delete_task', task_id=t.id) }}" class="inline">
+              <button type="submit" class="small danger">
+                {% if t.phase == 'blocked' %}重试删除{% elif t.delete_started %}继续删除{% else %}删除任务{% endif %}
+              </button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if h.old_remaining %}
+      <p class="hint">标黄的删除由旧控制器负责，重试也仍由它处理。</p>
+    {% endif %}
+  </section>
+
+  {% if snap.old_controller_tasks %}
+  <section class="panel">
+    <h2>旧控制器尚需收尾的任务（{{ snap.old_controller_tasks|length }}）</h2>
+    <p class="hint">这些任务的删除已经开始，清理由删除开始时的终结器负责；重试也仍归它处理。清零前不会提示停止旧控制器。</p>
+    <table>
+      <thead><tr><th>任务</th><th>旧终结器</th><th>状态</th><th>临时卷</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for t in snap.old_controller_tasks %}
+        <tr class="old">
+          <td>{{ t.name }}<div class="id">{{ t.id[:10] }}</div></td>
+          <td><code class="old">{{ t.delete_owner }}</code></td>
+          <td>{% if t.phase == 'blocked' %}删卷失败，等待重试{% else %}删除中{% endif %}</td>
+          <td>{{ '存在' if t.volume_exists else '已删除' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('delete_task', task_id=t.id) }}" class="inline">
+              <button class="small danger" type="submit">由旧控制器重试</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    <h2>最近事件</h2>
+    <ol class="events">
+      {% for e in snap.events %}<li><span class="at">{{ e.at }}</span> {{ e.message }}</li>{% endfor %}
+    </ol>
+    <form method="post" action="{{ url_for('reset') }}">
+      <button type="submit" class="small">重置演示环境</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>

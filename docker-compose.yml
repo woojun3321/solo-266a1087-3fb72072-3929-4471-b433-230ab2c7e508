@@ -1,0 +1,32 @@
+services:
+  api:
+    build: .
+    command: ["python", "-m", "app.api"]
+    environment:
+      DATA_DIR: /data
+      SEED_DEMO: "1"
+    volumes:
+      - demo-data:/data
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  ui:
+    build: .
+    command: ["python", "-m", "app.ui"]
+    environment:
+      API_BASE: http://api:5001
+      SECRET_KEY: change-me-for-shared-use
+      PORT: "5000"
+    ports:
+      - "5000:5000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  demo-data:
